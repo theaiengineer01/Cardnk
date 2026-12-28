@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QR Menu</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--bg:#fff8ef;--card:#fff;--tx:#2b1d14;--ac:#c2410c;--ln:#eadbc8}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#17110d;--card:#231a14;--tx:#f6ebe0;--ac:#ea580c;--ln:#3b2d22}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:90px}
+header{padding:20px 16px;background:var(--ac);color:#fff}h1{margin:0;font-size:24px}
+main{max-width:640px;margin:auto;padding:12px}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:8px 0}
+button,input,textarea{font:inherit;border-radius:8px;border:1px solid var(--ln);padding:8px 12px;background:var(--card);color:var(--tx)}
+button{cursor:pointer}.p{background:var(--ac);border-color:var(--ac);color:#fff}
+textarea,input.w{width:100%;margin:4px 0}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:12px;background:var(--card);border-top:1px solid var(--ln)}
+#bar button{width:100%}
+.qr{display:inline-block;background:#fff;color:#000;padding:12px;margin:6px;text-align:center;border-radius:8px}
+</style>
+</head>
+<body>
+<header><h1 id="name"></h1><div id="tbl"></div></header>
+<main id="app"></main>
+<div id="bar" hidden><button class="p" id="go"></button></div>
+<script>
+const DEF={name:"Sharma Ji Restaurant",whatsapp:"91XXXXXXXXXX",items:[
+["Starters","Paneer Tikka",180],["Starters","Veg Spring Roll",120],
+["Main Course","Dal Makhani",160],["Main Course","Shahi Paneer",200],["Main Course","Butter Naan",40],
+["Drinks","Masala Chai",20],["Drinks","Sweet Lassi",60]]};
+const q=new URLSearchParams(location.search),table=q.get("table"),admin=q.has("admin");
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let data=DEF,cart={};
+
+async function start(){
+  try{const r=await fetch("menu.json",{cache:"no-store"});if(r.ok)data=await r.json()}catch(e){}
+  $("name").textContent=data.name;
+  $("tbl").textContent=admin?"Admin Panel":table?"Table "+table:"Menu";
+  admin?showAdmin():showMenu();
+}
+
+function showMenu(){
+  let h="",last="";
+  data.items.forEach(([c,n,p],i)=>{
+    if(c!==last){h+=`<h3>${esc(c)}</h3>`;last=c}
+    h+=`<div class="row"><div><b>${esc(n)}</b><br>₹${+p}</div><div>
+    <button onclick="add(${i},-1)">−</button> <span id="q${i}">${cart[i]||0}</span> <button class="p" onclick="add(${i},1)">+</button></div></div>`;
+  });
+  $("app").innerHTML=h+`<textarea id="note" placeholder="Note (jaise: kam teekha)"></textarea>`;
+}
+
+function add(i,d){
+  cart[i]=Math.max(0,(cart[i]||0)+d);$("q"+i).textContent=cart[i];
+  const n=Object.values(cart).reduce((a,b)=>a+b,0);
+  $("bar").hidden=!n;$("go").textContent=`Order on WhatsApp: ${n} item, ₹${total()}`;
+}
+const total=()=>Object.entries(cart).reduce((s,[i,n])=>s+data.items[i][2]*n,0);
+
+$("go").onclick=()=>{
+  const t=table||(document.getElementById("tin")||{}).value;
+  if(!t){
+    if(!$("tin")){$("app").insertAdjacentHTML("beforeend",`<input id="tin" class="w" type="number" placeholder="Apna table number likho">`)}
+    $("tin").focus();return;
+  }
+  const lines=Object.entries(cart).filter(x=>x[1]).map(([i,n])=>`${n} x ${data.items[i][1]} = ₹${n*data.items[i][2]}`);
+  const msg=`New Order - Table ${t}\n${lines.join("\n")}\nTotal: ₹${total()}\n${$("note").value}`;
+  location.href=`https://wa.me/${data.whatsapp}?text=${encodeURIComponent(msg)}`;
+};
+
+function showAdmin(){
+  $("app").innerHTML=`<h3>Menu edit karo</h3>
+  <input class="w" id="an" value="${esc(data.name)}">
+  <input class="w" id="aw" value="${esc(data.whatsapp)}" placeholder="WhatsApp number, 91 ke saath">
+  <p>Har line: Category, Item, Price</p>
+  <textarea id="ai" rows="10">${esc(data.items.map(x=>x.join(", ")).join("\n"))}</textarea>
+  <button class="p" onclick="save()">menu.json download karo</button>
+  <h3>Table QR codes</h3>
+  <input id="at" type="number" value="10" min="1" max="100"> <button class="p" onclick="makeQR()">QR banao</button>
+  <p>QR par long-press karke image save karo.</p><div id="qrs"></div>`;
+}
+
+function save(){
+  const items=$("ai").value.split("\n").map(l=>l.split(",").map(s=>s.trim()))
+    .filter(a=>a.length===3&&a[1]&&!isNaN(a[2])).map(a=>[a[0],a[1],+a[2]]);
+  const out={name:$("an").value,whatsapp:$("aw").value.replace(/\D/g,""),items};
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:"application/json"}));
+  a.download="menu.json";a.click();
+}
+
+function makeQR(){
+  $("qrs").innerHTML="";
+  for(let i=1;i<=Math.min(+$("at").value,100);i++){
+    const d=document.createElement("div");d.className="qr";$("qrs").append(d);
+    new QRCode(d,{text:location.origin+location.pathname+"?table="+i,width:140,height:140});
+    d.insertAdjacentHTML("beforeend",`<b>Table ${i}</b>`);
+  }
+}
+start();
+</script>
+</body>
+</html>
